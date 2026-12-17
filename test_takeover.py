@@ -12,6 +12,7 @@ agent.log.disabled = True
 agent.frontier.MODE = "off"
 import takeover
 agent.config.INSTANT = False  # these tests drive the model loop; test_instant.py covers instant commands
+agent.config.ROUTINES = False  # no routines.json from tests; test_routines.py covers routines
 
 tmp = Path(tempfile.mkdtemp())
 takeover.LESSONS = tmp / "lessons.json"

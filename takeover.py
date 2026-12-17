@@ -157,9 +157,10 @@ Before you finish, make Sill smarter for next time:
 - If a missing Sill action would have made this easy, note it with python ctl.py idea.
 
 Your final reply is shown to the user in Sill's bar: one or two plain sentences saying what was
-done (or what's left for them to do). No markdown.
+done (or what's left for them to do). No markdown. Start it with [done] if the whole task is done, or
+[not done] if it isn't (Sill keeps the steps of done tasks as a routine to repeat next time).
 
-{memory}The task: {task}
+{memory}{plan}The task: {task}
 {situation}"""
 
 
@@ -292,6 +293,9 @@ class Takeover:
         if result:
             A.log.info("claude step %d: result: %s", self.step, result)
         self.history.append(A.history_line(self.step, desc, act.goal, f"-> {result}" if result else ""))
+        if hasattr(ag, "_record"):
+            ag._record(act)  # Claude Code's steps become the routine (with anything Sill's model did first)
+            ag._made_by = "Claude Code"
         return {"ok": True, "text": (f"done: {desc}" + (f"\nresult: {result}" if result else "")
                                      + "\nLook again to check it worked.")}
 
@@ -312,6 +316,7 @@ class Takeover:
             memory = self.agent.memory_text()
         return PROMPT.format(
             intro=DIRECT_INTRO if direct else STUCK_INTRO, task=self.task, memory=memory,
+            plan=getattr(self.agent, "_plan", "") or "",
             situation="Start by looking at the screen.\n" if direct else
             f"Why Sill handed it over: {self.why}\nWhat the small model did so far:\n{hist}\n")
 
@@ -370,7 +375,14 @@ class Takeover:
         if reply.get("is_error") or not text:
             err = (out_box.get("err") or "").strip()[-300:]
             return f"Claude Code couldn't finish: {text or err or 'no reply'}"
-        return text
+        return self.finished(text)
+
+    def finished(self, text: str) -> str:
+        """Read the [done] / [not done] tag (only done tasks become routines) and remove it from the reply."""
+        m = re.match(r"\s*\[(done|not done)\]\s*", text, re.I)
+        if m and m.group(1).lower() == "done":
+            self.agent._task_ok = True
+        return text[m.end():] if m else text
 
     def _kill(self):
         if self.proc and self.proc.poll() is None:

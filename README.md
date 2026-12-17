@@ -16,9 +16,10 @@ I built it from scratch in Python: the agent loop, the Windows integration, a Ch
 - **42 exact actions instead of mouse guessing.** Opening apps, sites and settings, file operations, Office documents, window control, Paint and Excalidraw drawings, and chart annotations are done directly through Windows APIs, COM and the browser extension.
 - **Safety enforced in code, not left to the model.** There is no "run any command" action. Deletes only go to the Recycle Bin and always ask first, files are limited to the user's folders, key and password files are refused even for reading, page scripts can't touch cookies, storage or the network, and money or order steps are never done automatically.
 - **Gets smarter over time.** When the small model gets stuck (failed steps, repeats, money-related tasks), Claude Code takes over through a local control API, finishes the task within the same safety rules, and writes lessons per app or site that the small model reads next time. After one takeover in Paint, the small model drew the next picture on its own in 4 steps.
+- **Saved routines.** When any model finishes a task, Sill keeps the steps that worked. Ask the same thing again and Sill repeats them itself, with no model, finding each button again by its kind and name; if the screen has changed, the model carries on from that step. For a similar task, the model gets the routine as a plan to adapt, which is far easier for a small local model than working it out from scratch.
 - **Instant commands, no model.** Everyday requests such as "scroll down", "next tab", "zoom in", "open notepad", "go to youtube.com", "volume up 5", "snap left" or "what time is it" are matched by a small grammar and done in milliseconds, with no model call, through the same safety rules. Anything longer goes to the model.
 - **Four ways to run it, switched from the bar's ⚙ menu.** A cloud model with an API key (OpenAI, Claude, Gemini or OpenRouter, no GPU); Claude Code with a Claude subscription (no key); your own 35B vision model (Qwen4-35B-A3B, GGUF) served by llama.cpp on a GPU server through an SSH tunnel; or a local model with Ollama. Plain HTTP calls, no vendor SDKs.
-- **Tested.** Eight test suites with about 500 checks cover the action parser, every safety rule, instant commands, each cloud provider's requests and errors, switching between the four ways to run it, the browser bridge, the drawing planner and the takeover protocol, without touching the real screen or calling any paid API.
+- **Tested.** Nine test suites with about 550 checks cover the action parser, every safety rule, instant commands, saved routines, each cloud provider's requests and errors, switching between the four ways to run it, the browser bridge, the drawing planner and the takeover protocol, without touching the real screen or calling any paid API.
 
 ## Sill and Skydive
 
@@ -49,7 +50,8 @@ flowchart LR
         S -->|"risky"| C["Ask the user first"]
         L <-->|"page elements,<br/>page scripts"| E["Chrome extension"]
         L -->|"stuck"| T["Claude Code takeover<br/>takeover.py + ctl.py"]
-        T -->|"lessons, recipes"| K[("lessons.json<br/>recipes.json")]
+        T -->|"lessons, recipes"| K[("lessons.json<br/>recipes.json<br/>routines.json")]
+        L -->|"steps that worked"| K
         K --> L
     end
     M["Vision model: OpenAI, Claude, Gemini,<br/>OpenRouter, Qwen4 on your GPU<br/>or Ollama"] -->|"one JSON action"| L
@@ -61,6 +63,7 @@ flowchart LR
 2. The model gets the task, the screenshot, the element list, the steps so far, and any lessons for this app or site. It answers with one action as JSON.
 3. Sill checks the action against the safety rules, asks the user when needed, carries it out, and records the result for the next step.
 4. If the model fails, repeats itself or the task involves money, Claude Code takes over and leaves lessons behind.
+5. When the task is done, its successful steps are saved as a routine: repeated with no model next time, or given to the model as a plan for a similar task.
 
 ## Tech stack
 
@@ -73,6 +76,7 @@ Python 3.13 · OpenAI, Anthropic, Gemini and OpenRouter APIs · llama.cpp · Qwe
 | `agent.py` | The agent loop: screen capture, prompts, model calls, takeover triggers |
 | `instant.py` | Instant commands: everyday requests done with no model call |
 | `cloud_models.py` | OpenAI, Claude, Gemini and OpenRouter as the model, with just an API key |
+| `routines.py` | Saved routines: the steps of tasks that worked, repeated or used as a plan |
 | `picker.py` | The ⚙ menu: API key, Claude Code, GPU server or local model, switched without a restart |
 | `commands.py` | The 42 exact actions and their safety checks |
 | `elements.py` | Windows UI Automation element list and canvas grid |
@@ -135,6 +139,18 @@ When the usual model gets stuck (two failed steps, 8 steps without finishing, th
 Before it finishes, it makes Sill smarter: it saves lessons per site or app in `lessons.json` (the usual model sees them next time it's on that site or app), recipes for web pages in `recipes.json`, and ideas for new Sill actions in `ideas.md`. You can read and edit all three.
 
 Settings: `SILL_HELPER` = `claude` (default), `gemini` (the older Gemini takeover) or `off`; `SILL_CLAUDE_MODEL` (e.g. `sonnet`); `SILL_CLAUDE_MINUTES` (default 15). A takeover uses your Claude Code plan's usage.
+
+### Saved routines
+
+When a task finishes, whichever model did it, Sill keeps the steps that worked and changed something in `routines.json` (on this PC only, not on GitHub). Failed steps, steps that changed nothing, and tasks about money or orders are never kept.
+
+- **The same task again** ("open notepad and type hello there", in any wording that means the same): Sill repeats the steps itself, with no model, so it's quick even with a slow local model. Buttons and boxes are found again by their kind and name ("Document 'Text editor'"), not by number, since the numbers change. Each step still goes through the ask-first rules. If a step can't be done (the button isn't there, an action fails), the model carries on from that point with the routine as its plan.
+- **A similar task** ("open notepad and type good night"): the model gets "a routine that worked before" in its prompt and adapts it.
+- **Tasks that read something fresh** ("what's the weather on weather.com") are kept only as a plan, never repeated blindly, so the answer is always new.
+- A routine that fails twice when repeated is dropped. A new successful run of the same task replaces the old routine.
+- Say **"show routines"** to list them, **"forget routine 2"** or **"forget routines"** to remove them. `SILL_ROUTINES=0` turns routines off.
+
+Routines and lessons work together: Claude Code's steps become routines too, so a task it did once can be repeated by your local or GPU model, quickly and without Claude.
 
 ### Drawing in Paint
 
@@ -282,6 +298,7 @@ Set these as environment variables, or edit `config.py`:
 | `SILL_BACKEND` | `ollama` | `openai`, `anthropic` (or `claude`), `gemini` or `openrouter` = a cloud model with your API key; `claude-code` = Claude Code with your Claude plan; `server` = a llama.cpp server (e.g. Qwen4 on Vultr); `ollama` = Ollama on this PC. The ⚙ menu's choice wins over this |
 | `SILL_CLOUD_MODEL` | *(a good default)* | The cloud model to use, e.g. `claude-haiku-5-5`, or `anthropic/claude-haiku-5.5` on OpenRouter |
 | `SILL_INSTANT` | `1` | `0` = send everything to the model, even "scroll down" |
+| `SILL_ROUTINES` | `1` | `0` = don't keep or repeat saved routines |
 | `SILL_SERVER_URL` | `http://127.0.0.1:8080` | Where that server is (the SSH tunnel's end on this PC) |
 | `SILL_MODEL` | `gemma4:latest` | Ollama vision model to use |
 | `SILL_IMAGE_WIDTH` | `1024` (`1600` with a cloud model or server) | Screenshot width sent to the model |
@@ -343,6 +360,7 @@ Every step is written to `sill.log` in this folder: what the model chose, its re
 - `instant.py`: instant commands, done with no model call
 - `cloud_models.py`: OpenAI, Claude, Gemini and OpenRouter as the model
 - `picker.py`: the ⚙ menu that picks how tasks run
+- `routines.py`: saved routines (the steps of tasks that worked)
 - `voice.py`: microphone recording and local speech-to-text
 - `cloud/setup_server.sh`, `cloud/connect.ps1`: set up Qwen4 on a Vultr GPU and tunnel to it
 - `config.py`: settings
@@ -355,7 +373,7 @@ Every step is written to `sill.log` in this folder: what the model chose, its re
 - `pagescript.py`: page script safety rules and saved recipes
 - `frontier.py`: Gemini, for when the small model is stuck
 - `browser.py`, `extension/`: the browser extension and the local server it talks to (port 8766)
-- `test_agent.py`, `test_commands.py`, `test_browser.py`, `test_frontier.py`, `test_takeover.py`, `test_instant.py`, `test_cloud.py`, `test_backends.py`: quick checks that need no model and call no paid API
+- `test_agent.py`, `test_commands.py`, `test_browser.py`, `test_frontier.py`, `test_takeover.py`, `test_instant.py`, `test_cloud.py`, `test_backends.py`, `test_routines.py`: quick checks that need no model and call no paid API
 
 ## License
 

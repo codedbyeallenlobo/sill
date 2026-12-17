@@ -61,6 +61,10 @@ IMAGE_MAX_WIDTH = int(os.environ.get("SILL_IMAGE_WIDTH", "1600" if REMOTE else "
 # Instant commands ("scroll down", "next tab", "open notepad", "volume up"...) run at once with no model call.
 INSTANT = os.environ.get("SILL_INSTANT", "1") != "0"
 
+# Saved routines (routines.py): the steps of tasks that worked, repeated for the same task and given as a
+# plan for similar ones.
+ROUTINES = os.environ.get("SILL_ROUTINES", "1") != "0"
+
 # Shortcut that shows or hides the command bar (pynput format).
 HOTKEY = os.environ.get("SILL_HOTKEY", "<ctrl>+<alt>+<space>")
 

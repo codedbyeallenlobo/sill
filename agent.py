@@ -35,6 +35,7 @@ import frontier
 import office
 import pagescript
 import paint
+import routines
 import takeover
 import config
 import elements as ui_elements
@@ -64,6 +65,9 @@ POINTED = ("click", "double_click", "right_click", "drag", "type", "scroll")  # 
 PROBE_LIMIT = 3  # page scripts in a row
 TROUBLE_LIMIT = 2  # failed steps, unreadable replies, or actions that changed nothing on screen
 EARLY_STEPS = 8  # steps without finishing
+SHOW_ROUTINES = re.compile(r"(?:show|list|what are)(?: me)?(?: all)?(?: my| the| your| saved)* routines|"
+                           r"what routines do you (?:have|know)", re.I)
+FORGET_ROUTINE = re.compile(r"(?:forget|remove|clear|drop)(?: all)?(?: the| my)?(?: saved)? routine(s)?(?: (?:number )?(\d+))?", re.I)
 HIGH_STAKES = re.compile(r"\b(buy|sell|order|orders|trade|trading|long|short|pay|payment|transfer|send money|"
                          r"withdraw|deposit|invest|purchase|checkout|book|booking|subscribe)\b", re.I)
 MAX_REPLY_TOKENS = 2000 if config.THINK else 1200  # past this it's thinking in circles: retried without
@@ -604,6 +608,10 @@ class Agent:
         self.dry_run = dry_run
         self.stop_event = threading.Event()
         self._expected_mouse = None
+        self._steps: list[dict] = []  # steps that worked in this task (routines.py)
+        self._task_ok = False
+        self._plan = ""
+        self._made_by = ""
         self.browser = browser.get_bridge()  # the Sill browser extension, if it's installed
         self.memory: list[dict] = []  # the last few tasks, for follow-ups ("now put that in Word")
         self.page_url = ""  # the web page in front, as the extension last saw it
@@ -970,6 +978,7 @@ class Agent:
         listing = ui_elements.as_text(els or [])
         recipes = pagescript.prompt_text(self.page_url) if self.page_url else ""
         recipes += takeover.lessons_text(self.page_url, foreground_title())
+        recipes += getattr(self, "_plan", "")  # a saved routine for a similar task (routines.py)
         prompt = (f"{self.memory_text()}{recipes}Task: {task}\n\nActions so far:\n{steps}\n\n"
                   f"On screen now:\n{listing}\n\nWhat is the next action?")
         image_b64 = base64.b64encode(buf.getvalue()).decode()
@@ -1293,12 +1302,27 @@ class Agent:
         ext = "connected" if self.browser and self.browser.connected() else "not connected"
         helper = takeover.status() if takeover.available() else frontier.status()
         log.info("=== task: %s (model %s, browser extension %s, %s)", task, model, ext, helper)
+        said = " ".join(task.strip().rstrip(".!?").split())
+        if SHOW_ROUTINES.fullmatch(said):
+            return routines.list_text()
+        m = FORGET_ROUTINE.fullmatch(said)
+        if m:
+            return routines.forget(m.group(2) or "all") if (m.group(1) or m.group(2)) else routines.list_text()
         self._history = []
+        self._steps: list[dict] = []  # the steps that worked, for a saved routine
+        self._task_ok = False
+        self._made_by = model_label()
         quick = instant.match(task) if config.INSTANT else None
+        keep = config.ROUTINES and not quick and not HIGH_STAKES.search(task)  # never money or orders
+        same = routines.exact(task) if keep else None
+        like = same or (routines.similar(task) if keep else None)
+        self._plan = routines.plan_text(like) if like else ""
         try:
             try:
                 if quick:
                     result = self._run_instant(quick)
+                elif same:
+                    result = self._replay(task, same)
                 elif config.BACKEND == "claude-code":  # the user picked Claude Code for every task
                     self.stop_event.clear()
                     self._expected_mouse = None
@@ -1315,7 +1339,81 @@ class Agent:
         log.info("=== result: %s", result)
         if not self.dry_run:
             self.remember(task, result)
+            if keep and self._task_ok and routines.save(task, self._steps, self._made_by):
+                log.info("saved a routine: %d steps", len(self._steps))
         return result
+
+    def _record(self, act: "Action", line: int | None = None):
+        """Keep a step that worked, for the task's routine."""
+        s = routines.step_from(act)
+        if s:
+            if line is not None:
+                s["_line"] = line  # so a step that turns out to have changed nothing can be dropped
+            self._steps.append(s)
+
+    def _replay(self, task: str, r: dict) -> str:
+        """Repeat a saved routine with no model. Buttons are found again by kind and name; if a step can't be
+        done, the model carries on from there with the routine as its plan."""
+        self.stop_event.clear()
+        self._expected_mouse = None
+        steps = r["steps"]
+        n = len(steps)
+        log.info("=== repeating a saved routine (%d steps, made by %s)", n, r["made_by"])
+        mon = None
+        for i, spec in enumerate(steps, 1):
+            if self._check_stop():
+                return self._replay_failed(task, i, "you used the PC meanwhile")
+            act = parse_action(json.dumps({k: v for k, v in spec.items() if k not in ("target", "to_target")}))
+            needs_els = bool(spec.get("target") or spec.get("to_target"))
+            if mon is None or needs_els:
+                self.hooks.hide()
+                try:
+                    time.sleep(0.15)
+                    _, mon = self.capture()
+                    els = self.collect_elements(mon) if needs_els else []
+                finally:
+                    self.hooks.show()
+            for key, attr in (("target", "target"), ("to_target", "to_target")):
+                if spec.get(key):
+                    found = routines.find_element(els, spec[key])
+                    if found is None:
+                        return self._replay_failed(task, i, f'{spec[key]["kind"]} "{spec[key]["name"]}" isn\'t on '
+                                                            "screen now")
+                    setattr(act, attr, found)
+            desc = act.describe()
+            self.hooks.status(f"Repeating a saved routine, step {i}/{n}: {desc}")
+            log.info("routine step %d/%d: %s", i, n, desc)
+            if self.needs_confirm(act) and not self.hooks.confirm(desc):
+                raise StopRequested(f"Stopped: you didn't allow \"{desc}\".")
+            if self.dry_run:
+                self._history.append(history_line(i, desc, act.goal, "(dry run)"))
+                continue
+            self.hooks.hide()
+            try:
+                result = self.execute(act, mon)
+            except (ValueError, OSError) as e:  # commands.Refused is a ValueError
+                return self._replay_failed(task, i, str(e))
+            finally:
+                self.hooks.show()
+            self._expected_mouse = pyautogui.position()
+            self._history.append(history_line(i, desc, act.goal, f"-> {result}" if result else ""))
+            self._record(act)
+        if self.dry_run:
+            return f"(dry run) would repeat a saved routine of {n} steps"
+        self._task_ok = True
+        return f"Done: repeated the routine that worked before ({n} steps, no model)."
+
+    def _replay_failed(self, task: str, step: int, why: str) -> str:
+        log.info("routine stopped at step %d: %s", step, why)
+        if routines.failed(task):
+            log.info("the routine failed twice: dropped")
+        self._history.append(f"{step}. (repeating a saved routine stopped here: {why}. Carry on from the screen as "
+                             "it is now; the routine is your plan)")
+        self.hooks.status(f"The saved routine didn't fit at step {step} ({why}); working it out from here...")
+        if config.BACKEND == "claude-code":
+            return takeover.take_over(self, task, self._history,
+                                      f"repeating a saved routine stopped at step {step}: {why}")
+        return self._run(task)
 
     def _run_instant(self, specs: list[dict]) -> str:
         """An instant command (instant.py): its actions, at once, through the same safety rules, no model."""
@@ -1394,6 +1492,8 @@ class Agent:
                 now = thumb(img)
                 if last_line is not None and screen_unchanged(last_thumb, now):
                     history[last_line] += "  " + UNCHANGED_NOTE
+                    if self._steps and self._steps[-1].get("_line") == last_line:
+                        self._steps.pop()  # it did nothing: not part of the routine
                     trouble += 1
                 last_thumb, last_line = now, None
                 if not PAINT_TITLE.search(foreground_title()):  # Paint draws with paint_draw: no markers
@@ -1446,6 +1546,7 @@ class Agent:
                      step, time.monotonic() - t0, len(els), desc, act.goal, act.thought)
 
             if act.action == "done":
+                self._task_ok = True
                 return act.text or "Done."
             if act.action == "ask_user":
                 answer = self.hooks.ask(act.text or "What should I do?")
@@ -1519,8 +1620,10 @@ class Agent:
                 if _only_opens(task, app_name):
                     return f"Opened {act.text}."  # the whole task was "open X"
                 history.append(f"{step}. opened {act.text}; its window should now be in front")
+                self._record(act)
             else:
                 history.append(history_line(step, desc, act.goal, f"-> {result}" if result else ""))
+                self._record(act, len(history) - 1)
                 if expects_visible_change(act):
                     last_line = len(history) - 1
 

@@ -11,6 +11,7 @@ import takeover
 agent.log.disabled = True  # keep test runs out of sill.log
 agent.frontier.MODE = "off"
 agent.takeover.HELPER = "off"  # never start Claude Code from a test
+agent.config.ROUTINES = False  # no routines.json from tests; test_routines.py covers routines
 agent.config.MOUSE_OVERRIDE_PX = 10**9
 start = (config.BACKEND, config.CLOUD_MODEL, config.SERVER_URL, config.MODEL)
 real_key = cloud_models.key

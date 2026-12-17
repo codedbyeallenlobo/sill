@@ -14,6 +14,7 @@ lessons.json
 recipes.json
 ideas.md
 settings.json
+routines.json
 *.tmp
 
 # Personal reports
