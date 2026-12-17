@@ -562,8 +562,16 @@ def check_server() -> str | None:
     return None
 
 
+def set_backend(backend: str, cloud_model: str = "", server_url: str = "", ollama_model: str = ""):
+    """Switch how Sill runs tasks (the bar's ⚙ menu), right away."""
+    config.apply(backend, cloud_model, server_url, ollama_model)
+    cloud_models.refresh()
+
+
 def model_label() -> str:
     """Which model Sill uses, for the bar and the log."""
+    if config.BACKEND == "claude-code":
+        return "Claude Code (your Claude plan)"
     if cloud_models.ON:
         return cloud_models.label()
     if config.BACKEND == "server":
@@ -575,6 +583,8 @@ def check_ollama() -> str | None:
     """Return None if the model backend is ready, else a message for the user."""
     if cloud_models.ON:
         return cloud_models.check()
+    if config.BACKEND == "claude-code":
+        return takeover.check_installed()
     if config.BACKEND == "server":
         return check_server()
     try:
@@ -1287,7 +1297,14 @@ class Agent:
         quick = instant.match(task) if config.INSTANT else None
         try:
             try:
-                result = self._run_instant(quick) if quick else self._run(task, max_steps)
+                if quick:
+                    result = self._run_instant(quick)
+                elif config.BACKEND == "claude-code":  # the user picked Claude Code for every task
+                    self.stop_event.clear()
+                    self._expected_mouse = None
+                    result = takeover.take_over(self, task, self._history, takeover.DIRECT)
+                else:
+                    result = self._run(task, max_steps)
             except takeover.HandedOver as h:
                 result = takeover.take_over(self, task, self._history, h.why)
         except Exception as e:

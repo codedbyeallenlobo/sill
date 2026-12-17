@@ -13,6 +13,7 @@ takeover/
 lessons.json
 recipes.json
 ideas.md
+settings.json
 *.tmp
 
 # Personal reports

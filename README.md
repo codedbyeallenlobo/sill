@@ -17,8 +17,8 @@ I built it from scratch in Python: the agent loop, the Windows integration, a Ch
 - **Safety enforced in code, not left to the model.** There is no "run any command" action. Deletes only go to the Recycle Bin and always ask first, files are limited to the user's folders, key and password files are refused even for reading, page scripts can't touch cookies, storage or the network, and money or order steps are never done automatically.
 - **Gets smarter over time.** When the small model gets stuck (failed steps, repeats, money-related tasks), Claude Code takes over through a local control API, finishes the task within the same safety rules, and writes lessons per app or site that the small model reads next time. After one takeover in Paint, the small model drew the next picture on its own in 4 steps.
 - **Instant commands, no model.** Everyday requests such as "scroll down", "next tab", "zoom in", "open notepad", "go to youtube.com", "volume up 5", "snap left" or "what time is it" are matched by a small grammar and done in milliseconds, with no model call, through the same safety rules. Anything longer goes to the model.
-- **Any model.** Use OpenAI, Claude, Gemini or OpenRouter with just an API key (no GPU), your own 35B vision model (Qwen4-35B-A3B, GGUF) served by llama.cpp on a cloud GPU through an SSH tunnel, or Ollama on the PC. Plain HTTP calls, no vendor SDKs.
-- **Tested.** Seven test suites with about 460 checks cover the action parser, every safety rule, instant commands, each cloud provider's requests and errors, the browser bridge, the drawing planner and the takeover protocol, without touching the real screen or calling any paid API.
+- **Four ways to run it, switched from the bar's ⚙ menu.** A cloud model with an API key (OpenAI, Claude, Gemini or OpenRouter, no GPU); Claude Code with a Claude subscription (no key); your own 35B vision model (Qwen4-35B-A3B, GGUF) served by llama.cpp on a GPU server through an SSH tunnel; or a local model with Ollama. Plain HTTP calls, no vendor SDKs.
+- **Tested.** Eight test suites with about 500 checks cover the action parser, every safety rule, instant commands, each cloud provider's requests and errors, switching between the four ways to run it, the browser bridge, the drawing planner and the takeover protocol, without touching the real screen or calling any paid API.
 
 ## Sill and Skydive
 
@@ -27,7 +27,7 @@ Skydive showed what a computer-use assistant can feel like on the Mac. Sill is m
 | | Skydive | Sill |
 |---|---|---|
 | Platform | macOS, inside the ChatGPT desktop app | Windows 11, a standalone app |
-| Model | OpenAI's | your choice: OpenAI, Claude, Gemini or OpenRouter with an API key, an open model you host yourself (Qwen4 on your own GPU server), or Ollama on the PC |
+| Model | OpenAI's | your choice: OpenAI, Claude, Gemini or OpenRouter with an API key, Claude Code with a Claude plan, an open model you host yourself (Qwen4 on your own GPU server), or Ollama on the PC |
 | How it sees | a live screen feed | screenshots plus Windows' accessibility tree, and the page itself in the browser |
 | How it acts | clicks, typing and navigation | the same, plus exact actions through Windows APIs, Office and the browser extension |
 
@@ -53,6 +53,7 @@ flowchart LR
         K --> L
     end
     M["Vision model: OpenAI, Claude, Gemini,<br/>OpenRouter, Qwen4 on your GPU<br/>or Ollama"] -->|"one JSON action"| L
+    U -.->|"Claude Code mode"| T
 ```
 
 0. Short everyday requests ("next tab", "open notepad", "volume up") are recognised at once and done without a model.
@@ -72,6 +73,7 @@ Python 3.13 · OpenAI, Anthropic, Gemini and OpenRouter APIs · llama.cpp · Qwe
 | `agent.py` | The agent loop: screen capture, prompts, model calls, takeover triggers |
 | `instant.py` | Instant commands: everyday requests done with no model call |
 | `cloud_models.py` | OpenAI, Claude, Gemini and OpenRouter as the model, with just an API key |
+| `picker.py` | The ⚙ menu: API key, Claude Code, GPU server or local model, switched without a restart |
 | `commands.py` | The 42 exact actions and their safety checks |
 | `elements.py` | Windows UI Automation element list and canvas grid |
 | `app.py`, `voice.py` | The floating command bar and push-to-talk voice |
@@ -191,19 +193,32 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Then pick where the model runs. The quickest is a cloud model with an API key (no GPU needed):
+### Four ways to run it
+
+Click **⚙** in the bar and pick one. It switches at once (no restart) and is remembered in `settings.json`:
+
+| Option | What you need | Good for |
+|---|---|---|
+| **A cloud model with your API key**: OpenAI, Claude, Gemini or OpenRouter | an API key, pasted once in the ⚙ menu | speed (a few seconds a step), no GPU |
+| **Claude Code, with your Claude plan** | [Claude Code](https://claude.com/claude-code) installed and signed in | hard tasks, no API key; it also leaves lessons for the other models |
+| **My GPU server**: llama.cpp, e.g. Qwen4 | a GPU server ([setup below](#running-the-model-on-a-cloud-gpu-vultr)) and its SSH tunnel | your own open model, nothing sent to an AI company |
+| **A local model on this PC**: Ollama | [Ollama](https://ollama.com) and `ollama pull gemma4` | privacy: nothing leaves the PC (slow without a graphics card) |
+
+- **API keys:** a key typed in the ⚙ menu is saved for your Windows user (the same place `setx` uses). It is never shown again, written to the log, or put in `settings.json`.
+- **Cloud models:** every step's screenshot, the on-screen element list and the task go to that provider, and it charges your key per step. Leave the model empty for a good default (Claude Sonnet 5.5, the newest full GPT model your key can use, the newest Gemini Flash, or Claude Sonnet 5.5 through OpenRouter), or type one, for example `claude-haiku-5-5` (faster and cheaper).
+- **Claude Code** does each whole task through Sill's own actions and safety rules (the same way it takes over when another model is stuck). It uses your Claude plan's usage, not an API key.
+
+You can also choose without the menu, for example:
 
 ```powershell
-setx SILL_BACKEND openai
+setx SILL_BACKEND anthropic
 ```
 
 ```powershell
-setx OPENAI_API_KEY "your key"
+setx ANTHROPIC_API_KEY "your key"
 ```
 
-Use `anthropic` with `ANTHROPIC_API_KEY`, `gemini` with `GEMINI_API_KEY`, or `openrouter` with `OPENROUTER_API_KEY` the same way, then open a new PowerShell window. `SILL_CLOUD_MODEL` picks a model (for example `claude-haiku-5-5`, faster and cheaper); otherwise Sill uses Claude Sonnet 5.5, the newest full GPT model your key can use, the newest Gemini Flash, or Claude Sonnet 5.5 through OpenRouter. **Every step's screenshot, the on-screen element list and the task are sent to that provider,** and it charges your key per step.
-
-To keep everything on the PC instead, install [Ollama](https://ollama.com) and `ollama pull gemma4` (private, but slow without a graphics card). Or run Qwen4 on your own GPU server: see [Running the model on a cloud GPU](#running-the-model-on-a-cloud-gpu-vultr).
+`SILL_BACKEND` takes `openai`, `anthropic`, `gemini`, `openrouter`, `claude-code`, `server` or `ollama`. A choice made in the ⚙ menu wins over it.
 
 ### Instant commands
 
@@ -264,7 +279,7 @@ Set these as environment variables, or edit `config.py`:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `SILL_BACKEND` | `ollama` | `openai`, `anthropic` (or `claude`), `gemini` or `openrouter` = a cloud model with your API key; `server` = a llama.cpp server (e.g. Qwen4 on Vultr); `ollama` = Ollama on this PC |
+| `SILL_BACKEND` | `ollama` | `openai`, `anthropic` (or `claude`), `gemini` or `openrouter` = a cloud model with your API key; `claude-code` = Claude Code with your Claude plan; `server` = a llama.cpp server (e.g. Qwen4 on Vultr); `ollama` = Ollama on this PC. The ⚙ menu's choice wins over this |
 | `SILL_CLOUD_MODEL` | *(a good default)* | The cloud model to use, e.g. `claude-haiku-5-5`, or `anthropic/claude-haiku-5.5` on OpenRouter |
 | `SILL_INSTANT` | `1` | `0` = send everything to the model, even "scroll down" |
 | `SILL_SERVER_URL` | `http://127.0.0.1:8080` | Where that server is (the SSH tunnel's end on this PC) |
@@ -327,6 +342,7 @@ Every step is written to `sill.log` in this folder: what the model chose, its re
 - `agent.py`: screenshot, model call and action loop (can also run from the command line)
 - `instant.py`: instant commands, done with no model call
 - `cloud_models.py`: OpenAI, Claude, Gemini and OpenRouter as the model
+- `picker.py`: the ⚙ menu that picks how tasks run
 - `voice.py`: microphone recording and local speech-to-text
 - `cloud/setup_server.sh`, `cloud/connect.ps1`: set up Qwen4 on a Vultr GPU and tunnel to it
 - `config.py`: settings
@@ -339,7 +355,7 @@ Every step is written to `sill.log` in this folder: what the model chose, its re
 - `pagescript.py`: page script safety rules and saved recipes
 - `frontier.py`: Gemini, for when the small model is stuck
 - `browser.py`, `extension/`: the browser extension and the local server it talks to (port 8766)
-- `test_agent.py`, `test_commands.py`, `test_browser.py`, `test_frontier.py`, `test_takeover.py`, `test_instant.py`, `test_cloud.py`: quick checks that need no model and call no paid API
+- `test_agent.py`, `test_commands.py`, `test_browser.py`, `test_frontier.py`, `test_takeover.py`, `test_instant.py`, `test_cloud.py`, `test_backends.py`: quick checks that need no model and call no paid API
 
 ## License
 

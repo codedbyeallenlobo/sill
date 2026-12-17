@@ -1,9 +1,25 @@
-"""Settings for Sill. Change these here or with environment variables."""
+"""Settings for Sill. Change these here, with environment variables, or (how Sill runs tasks) in the bar's ⚙ menu."""
+import json
 import os
+from pathlib import Path
+
+# What you picked in the bar's ⚙ menu: how Sill runs tasks. It wins over the environment variables below.
+SETTINGS_FILE = Path(__file__).resolve().with_name("settings.json")
+try:
+    _picked = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    if not isinstance(_picked, dict):
+        _picked = {}
+except (OSError, ValueError):
+    _picked = {}
+
+
+def _get(name: str, env: str, default: str) -> str:
+    return str(_picked.get(name) or os.environ.get(env) or default)
+
 
 # Local Ollama vision model. gemma4 was the fastest and most accurate in our tests
 # (about 35 s to read a screenshot on CPU, against 99 s for qwen3-vl:4b-instruct).
-MODEL = os.environ.get("SILL_MODEL", "gemma4:latest")
+MODEL = _get("ollama_model", "SILL_MODEL", "gemma4:latest")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 
 # Where the model runs:
@@ -12,11 +28,23 @@ OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 #              Screenshots and the on-screen element list are sent to that server.
 #   "openai", "anthropic" (or "claude"), "gemini", "openrouter" = a cloud model with your API key
 #              (see cloud_models.py). Screenshots, the element list and the task go to that provider.
-BACKEND = os.environ.get("SILL_BACKEND", "ollama").strip().lower()
-BACKEND = {"claude": "anthropic", "google": "gemini"}.get(BACKEND, BACKEND)
-CLOUD_MODEL = os.environ.get("SILL_CLOUD_MODEL", "").strip()  # empty = a good default for that provider
+#   "claude-code" = Claude Code (the claude command, signed in with your Claude plan) does each whole
+#              task through Sill's actions (see takeover.py). No API key; it uses your plan's usage.
+BACKENDS = ("openai", "anthropic", "gemini", "openrouter", "claude-code", "server", "ollama")
+ALIASES = {"claude": "anthropic", "google": "gemini", "claudecode": "claude-code", "claude_code": "claude-code",
+           "cc": "claude-code", "gpu": "server", "llama.cpp": "server", "local": "ollama"}
+
+
+def backend_name(name: str) -> str:
+    n = (name or "").strip().lower()
+    n = ALIASES.get(n, n)
+    return n if n in BACKENDS else "ollama"
+
+
+BACKEND = backend_name(_get("backend", "SILL_BACKEND", "ollama"))
+CLOUD_MODEL = _get("cloud_model", "SILL_CLOUD_MODEL", "").strip()  # empty = a good default for that provider
 REMOTE = BACKEND != "ollama"  # a big model somewhere else: sharper screenshots and a longer element list
-SERVER_URL = os.environ.get("SILL_SERVER_URL", "http://127.0.0.1:8080")
+SERVER_URL = _get("server_url", "SILL_SERVER_URL", "http://127.0.0.1:8080")
 SERVER_MODEL = os.environ.get("SILL_SERVER_MODEL", "qwen4")  # llama-server mostly ignores this
 SERVER_API_KEY = os.environ.get("SILL_SERVER_API_KEY", "")   # only if the server uses --api-key
 
@@ -81,3 +109,28 @@ VOICE_AUTORUN_SECONDS = 2.5  # after you speak, the task runs this long later un
 # own advice is that low reasoning effort causes more failures and retries in multi-step tasks. Off with
 # Ollama on this PC, where thinking makes every step much slower.
 THINK = os.environ.get("SILL_THINK", "1" if BACKEND == "server" else "0") == "1"
+
+
+def apply(backend: str, cloud_model: str = "", server_url: str = "", ollama_model: str = ""):
+    """Switch how Sill runs tasks while it's running (the ⚙ menu). Settings you fixed with environment
+    variables (SILL_IMAGE_WIDTH, SILL_MAX_ELEMENTS, SILL_THINK) stay as you set them."""
+    global BACKEND, CLOUD_MODEL, REMOTE, SERVER_URL, MODEL, IMAGE_MAX_WIDTH, MAX_ELEMENTS, THINK
+    BACKEND = backend_name(backend)
+    CLOUD_MODEL = cloud_model.strip()
+    SERVER_URL = server_url.strip() or SERVER_URL
+    MODEL = ollama_model.strip() or MODEL
+    REMOTE = BACKEND != "ollama"
+    if "SILL_IMAGE_WIDTH" not in os.environ:
+        IMAGE_MAX_WIDTH = 1600 if REMOTE else 1024
+    if "SILL_MAX_ELEMENTS" not in os.environ:
+        MAX_ELEMENTS = 100 if REMOTE else 45
+    if "SILL_THINK" not in os.environ:
+        THINK = BACKEND == "server"
+
+
+def save_choice(**choice):
+    """Remember the ⚙ menu's choice in settings.json (in this folder, not shared on GitHub). No keys in it."""
+    _picked.update({k: v for k, v in choice.items() if k in ("backend", "cloud_model", "server_url", "ollama_model")})
+    tmp = SETTINGS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(_picked, indent=2), encoding="utf-8")
+    os.replace(tmp, SETTINGS_FILE)

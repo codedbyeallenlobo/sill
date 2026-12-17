@@ -118,7 +118,13 @@ def lessons_text(url: str, title: str) -> str:
 
 
 # ---- the takeover -------------------------------------------------------------------------
-PROMPT = """You are taking over a task that Sill, a small screen-control agent on the user's Windows 11 PC, got stuck on.
+STUCK_INTRO = "You are taking over a task that Sill, a small screen-control agent on the user's Windows 11 PC, got stuck on."
+DIRECT_INTRO = ("You are doing a task for the user on their Windows 11 PC through Sill, a screen-control agent. The user "
+                "chose you to do their tasks (instead of Sill's small model).")
+# take_over(..., why=DIRECT): the user picked Claude Code to do every task, not a rescue.
+DIRECT = "the user chose Claude Code to do every task"
+
+PROMPT = """{intro}
 You control the PC ONLY through Sill, with these commands (run each with Bash, in this folder):
 
   python ctl.py look        a fresh screenshot (Read the image file it names) + the window, web page and numbered elements
@@ -153,11 +159,8 @@ Before you finish, make Sill smarter for next time:
 Your final reply is shown to the user in Sill's bar: one or two plain sentences saying what was
 done (or what's left for them to do). No markdown.
 
-The task: {task}
-Why Sill handed it over: {why}
-What the small model did so far:
-{history}
-"""
+{memory}The task: {task}
+{situation}"""
 
 
 class Takeover:
@@ -301,6 +304,17 @@ class Takeover:
         return {"ok": True, "text": f"The user said: {answer}"}
 
     # -- running it --
+    def build_prompt(self) -> str:
+        hist = "\n".join(self.history[-25:]) or "(nothing yet)"
+        direct = self.why == DIRECT
+        memory = ""
+        if direct and hasattr(self.agent, "memory_text"):  # follow-ups ("now save it") need the earlier tasks
+            memory = self.agent.memory_text()
+        return PROMPT.format(
+            intro=DIRECT_INTRO if direct else STUCK_INTRO, task=self.task, memory=memory,
+            situation="Start by looking at the screen.\n" if direct else
+            f"Why Sill handed it over: {self.why}\nWhat the small model did so far:\n{hist}\n")
+
     def run(self) -> str:
         import agent as A
         exe = claude_exe()
@@ -308,15 +322,19 @@ class Takeover:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         DIR.mkdir(exist_ok=True)
         SESSION.write_text(json.dumps({"port": server.server_address[1], "token": self.token}), encoding="utf-8")
-        hist = "\n".join(self.history[-25:]) or "(nothing yet)"
-        prompt = PROMPT.format(task=self.task, why=self.why, history=hist)
+        direct = self.why == DIRECT
+        prompt = self.build_prompt()
         cmd = [exe, "-p", "--output-format", "json",
                "--allowedTools", "Bash(python ctl.py:*)", "Read",
                "--disallowedTools", "Edit", "Write", "NotebookEdit", "WebFetch"]
         if MODEL:
             cmd += ["--model", MODEL]
-        A.log.info("step %d: stuck (%s): Claude Code takes over", self.step, self.why)
-        self.agent.hooks.status(f"Handing over to Claude Code ({self.why})...")
+        if direct:
+            A.log.info("Claude Code does the task")
+            self.agent.hooks.status("Claude Code is doing the task...")
+        else:
+            A.log.info("step %d: stuck (%s): Claude Code takes over", self.step, self.why)
+            self.agent.hooks.status(f"Handing over to Claude Code ({self.why})...")
         try:
             self.proc = subprocess.Popen(cmd, cwd=str(HERE), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
@@ -378,6 +396,14 @@ def _handler(tk: Takeover):
         def log_message(self, *a):
             pass
     return H
+
+
+def check_installed() -> str | None:
+    """None when Claude Code can run Sill's tasks, else what to do."""
+    if claude_exe():
+        return None
+    return ("Claude Code isn't installed. Install it from https://claude.com/claude-code, sign in once by running "
+            "claude in PowerShell, then restart Sill.")
 
 
 def take_over(agent, task: str, history: list[str], why: str) -> str:

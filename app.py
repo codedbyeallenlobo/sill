@@ -31,6 +31,7 @@ import takeover
 import voice
 from agent import Agent, Hooks, StopRequested, check_ollama, model_label
 import instant
+import picker
 
 BG, FG, DIM, ACCENT = "#1e1f24", "#f2f2f2", "#9a9ca5", "#ff4d4d"
 PLACEHOLDER = "What should I do? (e.g. open Notepad and type hello)"
@@ -104,6 +105,12 @@ class App:
         close = tk.Label(top, text="✕", fg=DIM, bg=BG, font=("Segoe UI", 12), cursor="hand2")
         close.pack(side="right")
         close.bind("<Button-1>", lambda e: self.quit())
+        # ⚙ picks how tasks run: API key, Claude Code, GPU server or a local model
+        self.gear = tk.Label(top, text="⚙", fg=DIM, bg=BG, font=("Segoe UI Symbol", 13), cursor="hand2")
+        self.gear.pack(side="right", padx=(0, 10))
+        self.gear.bind("<Button-1>", lambda e: self.open_settings())
+        self.gear.bind("<Enter>", lambda e: self.gear.configure(fg=FG))
+        self.gear.bind("<Leave>", lambda e: self.gear.configure(fg=DIM))
         self.mic = tk.Label(top, text="🎤", fg=DIM, bg=BG, font=("Segoe UI Emoji", 13), cursor="hand2")
         if config.VOICE:
             self.mic.pack(side="right", padx=(0, 10))
@@ -131,11 +138,7 @@ class App:
             widget.bind("<B1-Motion>", self._drag_move)
 
         problem = check_ollama()
-        where = (f"Qwen4 on your cloud server ({config.SERVER_URL})" if config.BACKEND == "server"
-                 else model_label())
-        self.set_status(problem or f"Ready. Using {where} ({takeover.status() if takeover.available() else frontier.status()}). "
-                                   "Ctrl+Alt+Space shows/hides me; Esc twice stops a task."
-                                   + (" Ctrl+Alt+V or 🎤 to talk." if config.VOICE else ""))
+        self.show_ready(problem)
         if not problem:
             r.after(6000, self._note_browser)  # the extension connects a few seconds after we start
         r.update_idletasks()
@@ -251,6 +254,26 @@ class App:
 
     def _drag_move(self, e):
         self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
+
+    def ready_text(self) -> str:
+        where = (f"Qwen4 on your cloud server ({config.SERVER_URL})" if config.BACKEND == "server"
+                 else model_label())
+        helper = ("" if config.BACKEND == "claude-code" else
+                  f" ({takeover.status() if takeover.available() else frontier.status()})")
+        return (f"Ready. Using {where}{helper}. ⚙ changes it. Ctrl+Alt+Space shows/hides me; Esc twice stops a task."
+                + (" Ctrl+Alt+V or 🎤 to talk." if config.VOICE else ""))
+
+    def show_ready(self, problem: str | None = None):
+        self.set_status(problem or self.ready_text())
+
+    def open_settings(self):
+        if self.running:
+            self.set_status("You can change how Sill runs tasks once this task has finished.")
+            return
+        if getattr(self, "_picker", None) and self._picker.win.winfo_exists():
+            self._picker.win.lift()
+            return
+        self._picker = picker.Picker(self)
 
     def focus_entry(self):
         self.root.lift()

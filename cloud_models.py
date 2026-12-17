@@ -38,13 +38,34 @@ OPTIONAL = ("temperature", "reasoning_effort", "response_format")
 SKIP_OPENAI = re.compile(r"audio|realtime|transcribe|tts|image|search|codex|instruct|nano|mini|oss|pro|"
                          r"latest|preview|embedding|moderation|deep-research", re.I)
 
-PROVIDER = config.BACKEND if config.BACKEND in PROVIDERS else ""
-ON = bool(PROVIDER)
+PROVIDER = ""
+ON = False
 _model: str | None = None
+
+
+def refresh():
+    """Follow config.BACKEND (it can change while Sill runs, from the bar's ⚙ menu)."""
+    global PROVIDER, ON, _model
+    PROVIDER = config.BACKEND if config.BACKEND in PROVIDERS else ""
+    ON = bool(PROVIDER)
+    _model = None
+
+
+refresh()
 
 
 class CloudError(Exception):
     """The provider refused or failed: shown to the user as it is."""
+
+
+def save_key(provider: str, value: str):
+    """Save an API key for this Windows user (like setx: in HKCU\\Environment), and use it right away.
+    Never written to the log, settings.json or the project folder."""
+    import winreg
+    name = KEYS[provider][0]
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, name, 0, winreg.REG_SZ, value.strip())
+    os.environ[name] = value.strip()
 
 
 def key(provider: str | None = None) -> str:
