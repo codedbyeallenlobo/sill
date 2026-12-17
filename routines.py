@@ -23,7 +23,8 @@ from pathlib import Path
 
 FILE = Path(__file__).resolve().with_name("routines.json")
 MAX_ROUTINES = 60
-MAX_STEPS = 30
+MAX_STEPS = 200   # longer than this: kept only as a plan (its start), never repeated cut short
+PLAN_STEPS = 40   # at most this many steps shown to the model as a plan
 FAILS_ALLOWED = 2  # a routine that fails this many times when repeated is dropped
 SIMILAR = 0.5      # word overlap for "a plan that worked before"
 
@@ -33,6 +34,11 @@ SKIP = {"done", "ask_user", "wait", "save_recipe"}
 # never repeated blindly, or Sill would "finish" without the fresh answer.
 READS = {"read_page", "read_clipboard", "read_file", "list_folder", "find_files", "system_info", "market_levels",
          "search_app", "copy_page"}
+# Tasks that ask something ("what's...", "find out...", "research...", "compare..."): the answer must be fresh
+# each time, so their routine is only a plan.
+QUESTION = re.compile(r"\?|^(whats|whos|hows|wheres|whens|whys|what|which|who|whom|whose|when|where|why|how|is|are|was|were|do|does|did|can|could|should|"
+                      r"will|would)\b|\b(find out|research|look up|look into|search for|tell me|explain|summari[sz]e|"
+                      r"compare|check (?:if|whether|what|how)|figure out|work out|learn about|read)\b", re.I)
 FIELDS = ("text", "path", "to_path", "keys", "goal")
 POLITE = re.compile(r"^(?:(?:please|hey sill|ok sill|sill|can you|could you|would you|now|just)[,\s]+)+")
 STOP_WORDS = {"a", "an", "the", "to", "in", "on", "of", "for", "and", "it", "my", "me", "with", "at", "is", "this",
@@ -131,16 +137,18 @@ def _write(items: list[dict]):
 
 def save(task: str, steps: list[dict], made_by: str) -> bool:
     """Keep the steps of a task that worked. A new run of the same task replaces the old routine."""
-    steps = [{k: v for k, v in s.items() if not k.startswith("_")} for s in steps if s][:MAX_STEPS]
+    steps = [{k: v for k, v in s.items() if not k.startswith("_")} for s in steps if s]
     if not steps:
         return False
+    too_long = len(steps) > MAX_STEPS
+    steps = steps[:MAX_STEPS]
     key = normalize(task)
     items = load()
     old = next((r for r in items if r["key"] == key), None)
     items = [r for r in items if r["key"] != key]
     items.append({
         "key": key, "task": task.strip(), "steps": steps, "made_by": made_by,
-        "repeat": not any(s["action"] in READS for s in steps),
+        "repeat": not (too_long or QUESTION.search(normalize(task)) or any(s["action"] in READS for s in steps)),
         "saved": time.strftime("%Y-%m-%d %H:%M"),
         "uses": (old or {}).get("uses", 0) + (1 if old else 0),
         "fails": 0,
@@ -183,7 +191,9 @@ def plan_text(r: dict) -> str:
     lines = [f'A routine that worked before on this PC, for the task "{r["task"]}" (made by {r["made_by"]}). '
              "Follow it where it fits the task now, adapt the parts that differ (for example what to draw or "
              "type), and check the screen as you go:"]
-    lines += [f"  {i}. {describe(s)}" for i, s in enumerate(r["steps"], 1)]
+    lines += [f"  {i}. {describe(s)}" for i, s in enumerate(r["steps"][:PLAN_STEPS], 1)]
+    if len(r["steps"]) > PLAN_STEPS:
+        lines.append(f"  ... and {len(r['steps']) - PLAN_STEPS} more steps like these")
     return "\n".join(lines) + "\n\n"
 
 
@@ -192,7 +202,7 @@ def list_text() -> str:
     if not items:
         return "No saved routines yet. When a task works, Sill keeps its steps here."
     lines = [f'{i}. "{r["task"]}": {len(r["steps"])} steps, made by {r["made_by"]}'
-             + ("" if r.get("repeat") else " (a plan only: it reads something fresh each time)")
+             + ("" if r.get("repeat") else " (a plan only, not repeated as it is)")
              for i, r in enumerate(items, 1)]
     return "Saved routines:\n" + "\n".join(lines) + "\n(\"forget routine 2\" or \"forget routines\" removes them)"
 

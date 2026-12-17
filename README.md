@@ -146,7 +146,7 @@ When a task finishes, whichever model did it, Sill keeps the steps that worked a
 
 - **The same task again** ("open notepad and type hello there", in any wording that means the same): Sill repeats the steps itself, with no model, so it's quick even with a slow local model. Buttons and boxes are found again by their kind and name ("Document 'Text editor'"), not by number, since the numbers change. Each step still goes through the ask-first rules. If a step can't be done (the button isn't there, an action fails), the model carries on from that point with the routine as its plan.
 - **A similar task** ("open notepad and type good night"): the model gets "a routine that worked before" in its prompt and adapts it.
-- **Tasks that read something fresh** ("what's the weather on weather.com") are kept only as a plan, never repeated blindly, so the answer is always new.
+- **Questions and tasks that read something fresh** ("what's the weather on weather.com", "research...", "find out...") are kept only as a plan, never repeated blindly, so the answer is always new. So are tasks longer than 200 steps: a routine is never repeated cut short.
 - A routine that fails twice when repeated is dropped. A new successful run of the same task replaces the old routine.
 - Say **"show routines"** to list them, **"forget routine 2"** or **"forget routines"** to remove them. `SILL_ROUTINES=0` turns routines off.
 

@@ -12,6 +12,7 @@ import takeover
 agent.log.disabled = True  # keep test runs out of sill.log
 agent.frontier.MODE = "off"
 agent.takeover.HELPER = "off"  # never start Claude Code from a test
+agent.set_backend("ollama")  # tests ignore the ⚙ choice saved in settings.json
 agent.config.MOUSE_OVERRIDE_PX = 10**9
 agent.config.INSTANT = True
 agent.config.ROUTINES = True
@@ -197,6 +198,25 @@ assert f.run("forget routine 1") == 'Forgot the routine for "open notepad now an
 assert [r["task"] for r in routines.load()] == ["open paint and leave it"]
 assert f.run("forget routine 9").startswith("There's no routine 9")
 assert f.run("forget routines") == "Forgot all 1 routines." and routines.load() == []
+
+# ---- long tasks and questions: kept only as a plan ----------------------------------------------------------------
+routines._write([])
+drag = {"action": "drag", "x": 1, "y": 2, "to_x": 3, "to_y": 4}
+assert routines.save("draw a rabbit with the pencil", [dict(drag)] * 250, "Claude Code")
+r = routines.load()[0]
+assert len(r["steps"]) == routines.MAX_STEPS and r["repeat"] is False  # never repeated cut short
+assert routines.exact("draw a rabbit with the pencil") is None
+plan = routines.plan_text(r)
+assert "  40. drag" in plan and "  41." not in plan and "... and 160 more steps like these" in plan
+assert routines.save("draw a cat with the pencil", [dict(drag)] * 132, "Claude Code")
+assert routines.exact("draw a cat with the pencil")["steps"].__len__() == 132  # long, but whole: repeated
+for question in ("research how to make money quickly", "what's on my calendar today",
+                 "find out the price of gold", "is notepad open?", "compare these two laptops"):
+    routines.save(question, [{"action": "open_url", "text": "example.com"}], "Claude Code")
+    assert routines.exact(question) is None, question  # the answer must be fresh: a plan only
+routines.save("open example.com", [{"action": "open_url", "text": "example.com"}], "Claude Code")
+assert routines.exact("open example.com") is not None
+routines._write([])
 
 # ---- 9. matching ---------------------------------------------------------------------------------------------------
 assert routines.normalize("Please, Open Notepad!") == "open notepad"

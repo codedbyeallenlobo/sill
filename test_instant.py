@@ -6,6 +6,7 @@ import instant
 agent.log.disabled = True  # keep test runs out of sill.log
 agent.frontier.MODE = "off"
 agent.takeover.HELPER = "off"  # never start Claude Code from a test
+agent.set_backend("ollama")  # tests ignore the ⚙ choice saved in settings.json
 agent.config.ROUTINES = False  # no routines.json from tests; test_routines.py covers routines
 agent.config.MOUSE_OVERRIDE_PX = 10**9  # the real mouse moving mustn't stop these tests
 

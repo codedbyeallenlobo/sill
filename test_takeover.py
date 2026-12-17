@@ -13,6 +13,7 @@ agent.frontier.MODE = "off"
 import takeover
 agent.config.INSTANT = False  # these tests drive the model loop; test_instant.py covers instant commands
 agent.config.ROUTINES = False  # no routines.json from tests; test_routines.py covers routines
+agent.set_backend("ollama")  # tests ignore the ⚙ choice saved in settings.json
 
 tmp = Path(tempfile.mkdtemp())
 takeover.LESSONS = tmp / "lessons.json"
