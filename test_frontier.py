@@ -7,6 +7,7 @@ import agent
 agent.log.disabled = True  # keep test runs out of sill.log
 agent.frontier.MODE = "off"
 agent.takeover.HELPER = "off"  # never start Claude Code from a test  # no real Gemini calls in tests (a test turns it on itself)
+agent.config.INSTANT = False  # these tests drive the model loop; test_instant.py covers instant commands
 import commands as C
 import frontier
 import pagescript as P

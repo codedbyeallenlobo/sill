@@ -7,6 +7,7 @@ import app  # noqa: F401  (makes sure the UI module imports)
 agent.log.disabled = True  # keep test runs out of sill.log
 agent.frontier.MODE = "off"
 agent.takeover.HELPER = "off"  # never start Claude Code from a test  # no real Gemini calls in tests (a test turns it on itself)
+agent.config.INSTANT = False  # these tests drive the model loop; test_instant.py covers instant commands
 a = agent.Agent()
 
 click = agent.parse_action('{"thought":"open it","action":"click","x":500,"y":250,"risky":false}')

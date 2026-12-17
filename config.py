@@ -10,7 +10,12 @@ OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 #   "ollama" = Ollama on this PC (private, slow on a CPU)
 #   "server" = a llama.cpp server, e.g. Qwen4 on a cloud GPU reached through an SSH tunnel.
 #              Screenshots and the on-screen element list are sent to that server.
-BACKEND = os.environ.get("SILL_BACKEND", "ollama")
+#   "openai", "anthropic" (or "claude"), "gemini", "openrouter" = a cloud model with your API key
+#              (see cloud_models.py). Screenshots, the element list and the task go to that provider.
+BACKEND = os.environ.get("SILL_BACKEND", "ollama").strip().lower()
+BACKEND = {"claude": "anthropic", "google": "gemini"}.get(BACKEND, BACKEND)
+CLOUD_MODEL = os.environ.get("SILL_CLOUD_MODEL", "").strip()  # empty = a good default for that provider
+REMOTE = BACKEND != "ollama"  # a big model somewhere else: sharper screenshots and a longer element list
 SERVER_URL = os.environ.get("SILL_SERVER_URL", "http://127.0.0.1:8080")
 SERVER_MODEL = os.environ.get("SILL_SERVER_MODEL", "qwen4")  # llama-server mostly ignores this
 SERVER_API_KEY = os.environ.get("SILL_SERVER_API_KEY", "")   # only if the server uses --api-key
@@ -23,7 +28,10 @@ MAX_STEPS = int(os.environ.get("SILL_MAX_STEPS", "25"))
 
 # Screenshots are shrunk to this width before going to the model (smaller = faster). The cloud
 # GPU gets a sharper one: at 1024 px, Paint's thin outlines on a 2880 px screen all but vanish.
-IMAGE_MAX_WIDTH = int(os.environ.get("SILL_IMAGE_WIDTH", "1600" if BACKEND == "server" else "1024"))
+IMAGE_MAX_WIDTH = int(os.environ.get("SILL_IMAGE_WIDTH", "1600" if REMOTE else "1024"))
+
+# Instant commands ("scroll down", "next tab", "open notepad", "volume up"...) run at once with no model call.
+INSTANT = os.environ.get("SILL_INSTANT", "1") != "0"
 
 # Shortcut that shows or hides the command bar (pynput format).
 HOTKEY = os.environ.get("SILL_HOTKEY", "<ctrl>+<alt>+<space>")
@@ -58,7 +66,7 @@ DEBUG_TIMING = os.environ.get("SILL_DEBUG", "0") == "1"
 USE_ELEMENTS = os.environ.get("SILL_ELEMENTS", "1") == "1"
 # Most elements listed from the front window. The cloud GPU reads a long list in seconds, so it
 # gets room for apps with big toolbars (Paint's colours come after ~60 tools); a PC keeps it short.
-MAX_ELEMENTS = int(os.environ.get("SILL_MAX_ELEMENTS", "100" if BACKEND == "server" else "45"))
+MAX_ELEMENTS = int(os.environ.get("SILL_MAX_ELEMENTS", "100" if REMOTE else "45"))
 
 # Voice input (push to talk). Whisper model size: tiny, base, small (bigger = more accurate, slower).
 VOICE = os.environ.get("SILL_VOICE", "1") == "1"

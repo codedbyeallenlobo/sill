@@ -23,6 +23,7 @@ MAX_OUTPUT = 24000
 SKIP = re.compile(r"embed|tts|image|audio|live|aqa|lite|nano|learnlm|gemma|robotics|computer-use|veo|imagen|"
                   r"native|thinking-exp|vision", re.I)
 _model: str | None = None
+_fast_model: str | None = None
 
 
 class FrontierError(RuntimeError):
@@ -70,12 +71,20 @@ def _score(name: str) -> tuple:
     return (version, "pro" in name, not re.search(r"preview|exp", name), "flash" in name, name)
 
 
-def model() -> str:
-    """SILL_GEMINI_MODEL, or the newest strong Gemini model this key can use (asked once per run)."""
-    global _model
-    if _model:
+def _fast_score(name: str) -> tuple:
+    m = re.search(r"gemini-(\d+(?:\.\d+)?)", name)
+    return (float(m.group(1)) if m else 0.0, "flash" in name, not re.search(r"preview|exp", name), name)
+
+
+def model(fast: bool = False) -> str:
+    """SILL_GEMINI_MODEL, or the newest strong Gemini model this key can use (asked once per run).
+    fast=True: the newest Flash model instead, for running every step (Sill's SILL_BACKEND=gemini)."""
+    global _model, _fast_model
+    if fast and _fast_model:
+        return _fast_model
+    if not fast and _model:
         return _model
-    chosen = os.environ.get("SILL_GEMINI_MODEL", "").strip()
+    chosen = "" if fast else os.environ.get("SILL_GEMINI_MODEL", "").strip()
     if not chosen:
         try:
             r = requests.get(f"{API}/models", params={"pageSize": 1000}, headers={"x-goog-api-key": key()}, timeout=20)
@@ -89,25 +98,29 @@ def model() -> str:
         names = [n for n in names if n.startswith("gemini-") and not SKIP.search(n)]
         if not names:
             raise FrontierError("this Gemini key can't use any suitable model")
-        chosen = max(names, key=_score)
-    _model = chosen
-    log.info("frontier model: %s", chosen)
+        chosen = max(names, key=_fast_score if fast else _score)
+    if fast:
+        _fast_model = chosen
+    else:
+        _model = chosen
+        log.info("frontier model: %s", chosen)
     return chosen
 
 
-def ask(system: str, prompt: str, image_b64: str) -> str:
+def ask(system: str, prompt: str, image_b64: str, model_name: str | None = None, thinking: str | None = None) -> str:
     """One step: the reply's text (it should be the action JSON). An empty answer (all thinking, no reply)
     is asked again with less thinking."""
-    text = _ask(system, prompt, image_b64, THINKING)
-    if not text.strip() and THINKING != "low":
+    thinking = thinking or THINKING
+    text = _ask(system, prompt, image_b64, thinking, model_name)
+    if not text.strip() and thinking != "low":
         log.info("Gemini gave an empty answer; asking again with less thinking")
-        text = _ask(system, prompt, image_b64, "low")
+        text = _ask(system, prompt, image_b64, "low", model_name)
     if not text.strip():
         raise FrontierError("Gemini gave an empty answer twice")
     return text
 
 
-def _ask(system: str, prompt: str, image_b64: str, thinking: str) -> str:
+def _ask(system: str, prompt: str, image_b64: str, thinking: str, model_name: str | None = None) -> str:
     body = {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [
@@ -117,7 +130,7 @@ def _ask(system: str, prompt: str, image_b64: str, thinking: str) -> str:
         "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "maxOutputTokens": MAX_OUTPUT,
                              "thinkingConfig": {"thinkingLevel": thinking}},
     }
-    name = model()
+    name = model_name or model()
     try:
         r = requests.post(f"{API}/models/{name}:generateContent", json=body,
                           headers={"x-goog-api-key": key()}, timeout=180)

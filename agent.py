@@ -4,6 +4,7 @@ Run on its own to test the model without touching anything:
     python agent.py "open notepad" --dry-run
 """
 import ctypes
+from ctypes import wintypes
 
 try:  # real pixels everywhere, so screenshots, element positions and clicks agree
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -27,7 +28,9 @@ import requests
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 import browser
+import cloud_models
 import commands
+import instant
 import frontier
 import office
 import pagescript
@@ -360,6 +363,17 @@ def idle_seconds() -> float:
     return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
 
 
+def _point_at_front_window():
+    """Put the mouse in the middle of the window in front (unless it's already over it)."""
+    hwnd = ctypes.windll.user32.GetForegroundWindow()
+    r = wintypes.RECT()
+    if not hwnd or not ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r)) or r.right - r.left < 50:
+        return
+    x, y = pyautogui.position()
+    if not (r.left <= x < r.right and r.top <= y < r.bottom):
+        pyautogui.moveTo((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+
+
 class StopRequested(Exception):
     """The user stopped the task (Esc twice, moved the mouse, declined, or closed a prompt)."""
 
@@ -548,8 +562,19 @@ def check_server() -> str | None:
     return None
 
 
+def model_label() -> str:
+    """Which model Sill uses, for the bar and the log."""
+    if cloud_models.ON:
+        return cloud_models.label()
+    if config.BACKEND == "server":
+        return f"{config.SERVER_MODEL} on {config.SERVER_URL}"
+    return f"{config.MODEL} on this PC"
+
+
 def check_ollama() -> str | None:
     """Return None if the model backend is ready, else a message for the user."""
+    if cloud_models.ON:
+        return cloud_models.check()
     if config.BACKEND == "server":
         return check_server()
     try:
@@ -945,6 +970,11 @@ class Agent:
                 log.info("frontier model failed: %s; back to the small model", e)
                 self.hooks.status(f"Gemini didn't answer ({e}); carrying on with the usual model...")
                 self.frontier_on = False
+        if cloud_models.ON:
+            try:
+                return parse_action(cloud_models.ask(SYSTEM_PROMPT, prompt, image_b64))
+            except cloud_models.CloudError as e:  # a bad key or no credit won't fix itself: stop clearly
+                raise StopRequested(f"Stopped: {e}")
         if config.BACKEND == "server":
             return self._ask_server(prompt, image_b64)
         return self._ask_ollama(prompt, image_b64)
@@ -1249,15 +1279,15 @@ class Agent:
             self.forget()
             log.info("=== memory cleared")
             return "OK, new topic: I've forgotten the earlier tasks."
-        model = (f"{config.SERVER_MODEL} on {config.SERVER_URL}" if config.BACKEND == "server"
-                 else config.MODEL)
+        model = model_label()
         ext = "connected" if self.browser and self.browser.connected() else "not connected"
         helper = takeover.status() if takeover.available() else frontier.status()
         log.info("=== task: %s (model %s, browser extension %s, %s)", task, model, ext, helper)
         self._history = []
+        quick = instant.match(task) if config.INSTANT else None
         try:
             try:
-                result = self._run(task, max_steps)
+                result = self._run_instant(quick) if quick else self._run(task, max_steps)
             except takeover.HandedOver as h:
                 result = takeover.take_over(self, task, self._history, h.why)
         except Exception as e:
@@ -1269,6 +1299,37 @@ class Agent:
         if not self.dry_run:
             self.remember(task, result)
         return result
+
+    def _run_instant(self, specs: list[dict]) -> str:
+        """An instant command (instant.py): its actions, at once, through the same safety rules, no model."""
+        self.stop_event.clear()
+        self._expected_mouse = None
+        done = []
+        for i, spec in enumerate(specs, 1):
+            act = parse_action(json.dumps(spec))
+            desc = act.describe()
+            self.hooks.status(f"Instant: {desc}")
+            log.info("instant %d: %s (no model)", i, desc)
+            if self.needs_confirm(act) and not self.hooks.confirm(desc):
+                raise StopRequested(f"Stopped: you didn't allow \"{desc}\".")
+            if self.dry_run:
+                done.append(f"(dry run) {desc}")
+                continue
+            self.hooks.hide()
+            try:
+                if act.action == "scroll":
+                    _point_at_front_window()  # scroll the window in front, not whatever is under the mouse
+                result = self.execute(act, None)
+            except (ValueError, OSError) as e:  # commands.Refused is a ValueError
+                log.info("instant %d: FAILED: %s", i, e)
+                self._history.append(history_line(i, desc, act.goal, f"FAILED: {e}"))
+                return f"Couldn't {desc}: {e}"
+            finally:
+                self.hooks.show()
+            self._history.append(history_line(i, desc, act.goal, f"-> {result}" if result else ""))
+            done.append(result or f"done: {desc}")
+        text = "; ".join(done)
+        return text[:1].upper() + text[1:] + " (instant, no model)"
 
     def _run(self, task: str, max_steps: int | None = None) -> str:
         self.stop_event.clear()
@@ -1452,7 +1513,7 @@ if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if not args:
         sys.exit('usage: python agent.py "task" [--dry-run]')
-    problem = check_ollama()
+    problem = None if config.INSTANT and instant.is_instant(" ".join(args)) else check_ollama()
     if problem:
         sys.exit(problem)
     dry = "--dry-run" in sys.argv

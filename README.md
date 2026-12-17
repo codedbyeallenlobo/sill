@@ -16,8 +16,9 @@ I built it from scratch in Python: the agent loop, the Windows integration, a Ch
 - **42 exact actions instead of mouse guessing.** Opening apps, sites and settings, file operations, Office documents, window control, Paint and Excalidraw drawings, and chart annotations are done directly through Windows APIs, COM and the browser extension.
 - **Safety enforced in code, not left to the model.** There is no "run any command" action. Deletes only go to the Recycle Bin and always ask first, files are limited to the user's folders, key and password files are refused even for reading, page scripts can't touch cookies, storage or the network, and money or order steps are never done automatically.
 - **Gets smarter over time.** When the small model gets stuck (failed steps, repeats, money-related tasks), Claude Code takes over through a local control API, finishes the task within the same safety rules, and writes lessons per app or site that the small model reads next time. After one takeover in Paint, the small model drew the next picture on its own in 4 steps.
-- **Runs its own model.** A 35B vision model (Qwen4-35B-A3B, GGUF) served by llama.cpp on a cloud GPU, set up by one script and reached through an SSH tunnel, so nothing is exposed to the internet. It can also run locally with Ollama.
-- **Tested.** Five test suites with about 370 checks cover the action parser, every safety rule, the browser bridge, the drawing planner and the takeover protocol, without touching the real screen.
+- **Instant commands, no model.** Everyday requests such as "scroll down", "next tab", "zoom in", "open notepad", "go to youtube.com", "volume up 5", "snap left" or "what time is it" are matched by a small grammar and done in milliseconds, with no model call, through the same safety rules. Anything longer goes to the model.
+- **Any model.** Use OpenAI, Claude, Gemini or OpenRouter with just an API key (no GPU), your own 35B vision model (Qwen4-35B-A3B, GGUF) served by llama.cpp on a cloud GPU through an SSH tunnel, or Ollama on the PC. Plain HTTP calls, no vendor SDKs.
+- **Tested.** Seven test suites with about 460 checks cover the action parser, every safety rule, instant commands, each cloud provider's requests and errors, the browser bridge, the drawing planner and the takeover protocol, without touching the real screen or calling any paid API.
 
 ## Sill and Skydive
 
@@ -26,7 +27,7 @@ Skydive showed what a computer-use assistant can feel like on the Mac. Sill is m
 | | Skydive | Sill |
 |---|---|---|
 | Platform | macOS, inside the ChatGPT desktop app | Windows 11, a standalone app |
-| Model | OpenAI's | an open model you host yourself (Qwen4 on your own GPU server, or Ollama on the PC) |
+| Model | OpenAI's | your choice: OpenAI, Claude, Gemini or OpenRouter with an API key, an open model you host yourself (Qwen4 on your own GPU server), or Ollama on the PC |
 | How it sees | a live screen feed | screenshots plus Windows' accessibility tree, and the page itself in the browser |
 | How it acts | clicks, typing and navigation | the same, plus exact actions through Windows APIs, Office and the browser extension |
 
@@ -38,7 +39,9 @@ Sill is an independent project and is not affiliated with OpenAI.
 
 ```mermaid
 flowchart LR
-    U["Task from the bar<br/>(typed or spoken)"] --> L
+    U["Task from the bar<br/>(typed or spoken)"] --> I{"Instant command?<br/>instant.py"}
+    I -->|"yes: no model"| S
+    I -->|"no"| L
     subgraph PC["Windows PC"]
         L["Agent loop<br/>agent.py"] -->|"screenshot +<br/>UI Automation elements"| M
         L --> S{"Safety checks<br/>commands.py"}
@@ -49,23 +52,26 @@ flowchart LR
         T -->|"lessons, recipes"| K[("lessons.json<br/>recipes.json")]
         K --> L
     end
-    M["Qwen4 35B vision model<br/>llama.cpp on a cloud GPU<br/>(SSH tunnel)"] -->|"one JSON action"| L
+    M["Vision model: OpenAI, Claude, Gemini,<br/>OpenRouter, Qwen4 on your GPU<br/>or Ollama"] -->|"one JSON action"| L
 ```
 
-1. Sill takes a screenshot and asks Windows for the numbered list of buttons, boxes and menus on screen. In the browser, the extension supplies the page's own links and fields instead.
+0. Short everyday requests ("next tab", "open notepad", "volume up") are recognised at once and done without a model.
+1. Otherwise Sill takes a screenshot and asks Windows for the numbered list of buttons, boxes and menus on screen. In the browser, the extension supplies the page's own links and fields instead.
 2. The model gets the task, the screenshot, the element list, the steps so far, and any lessons for this app or site. It answers with one action as JSON.
 3. Sill checks the action against the safety rules, asks the user when needed, carries it out, and records the result for the next step.
 4. If the model fails, repeats itself or the task involves money, Claude Code takes over and leaves lessons behind.
 
 ## Tech stack
 
-Python 3.13 · llama.cpp · Qwen4-35B-A3B (vision) · Ollama · Windows UI Automation · Win32 and Office COM · Chrome extension (Manifest V3, Chrome DevTools Protocol) · Claude Code · Gemini API · Tkinter · Whisper (voice) · Vultr GPU servers
+Python 3.13 · OpenAI, Anthropic, Gemini and OpenRouter APIs · llama.cpp · Qwen4-35B-A3B (vision) · Ollama · Windows UI Automation · Win32 and Office COM · Chrome extension (Manifest V3, Chrome DevTools Protocol) · Claude Code · Gemini API · Tkinter · Whisper (voice) · Vultr GPU servers
 
 ## Project layout
 
 | Path | What it does |
 |---|---|
 | `agent.py` | The agent loop: screen capture, prompts, model calls, takeover triggers |
+| `instant.py` | Instant commands: everyday requests done with no model call |
+| `cloud_models.py` | OpenAI, Claude, Gemini and OpenRouter as the model, with just an API key |
 | `commands.py` | The 42 exact actions and their safety checks |
 | `elements.py` | Windows UI Automation element list and canvas grid |
 | `app.py`, `voice.py` | The floating command bar and push-to-talk voice |
@@ -175,11 +181,7 @@ Typing into a one-line box (address bar, search box) now replaces what's in it; 
 
 ## Setup
 
-You need Python 3.11+ and [Ollama](https://ollama.com) running.
-
-```powershell
-ollama pull gemma4
-```
+You need Python 3.11+, then:
 
 ```powershell
 python -m venv .venv
@@ -188,6 +190,39 @@ python -m venv .venv
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+Then pick where the model runs. The quickest is a cloud model with an API key (no GPU needed):
+
+```powershell
+setx SILL_BACKEND openai
+```
+
+```powershell
+setx OPENAI_API_KEY "your key"
+```
+
+Use `anthropic` with `ANTHROPIC_API_KEY`, `gemini` with `GEMINI_API_KEY`, or `openrouter` with `OPENROUTER_API_KEY` the same way, then open a new PowerShell window. `SILL_CLOUD_MODEL` picks a model (for example `claude-haiku-5-5`, faster and cheaper); otherwise Sill uses Claude Sonnet 5.5, the newest full GPT model your key can use, the newest Gemini Flash, or Claude Sonnet 5.5 through OpenRouter. **Every step's screenshot, the on-screen element list and the task are sent to that provider,** and it charges your key per step.
+
+To keep everything on the PC instead, install [Ollama](https://ollama.com) and `ollama pull gemma4` (private, but slow without a graphics card). Or run Qwen4 on your own GPU server: see [Running the model on a cloud GPU](#running-the-model-on-a-cloud-gpu-vultr).
+
+### Instant commands
+
+These run at once, with no model and no key, through the same ask-first rules:
+
+| Say or type | It does |
+|---|---|
+| scroll down, scroll up 3, scroll down a little, page down, then "again" or "a little more" | scrolls the window in front |
+| next tab, previous tab, new tab, close tab, reopen closed tab, go back, go forward, refresh | browser and app tabs |
+| zoom in, zoom out, reset zoom, full screen | zoom |
+| undo, redo, copy, paste, cut, select all, save, find, print | the usual Ctrl shortcuts |
+| press ctrl+s, press control shift t, hit enter | any key combination |
+| type hello, type "Dear Anna, see you at 5" | types into the box in front (quotes: exactly that text) |
+| open notepad, open downloads, open bluetooth settings, go to youtube.com, google weather in Mumbai | apps, folders, Settings pages, sites, a web search |
+| switch to Chrome, close notepad, minimize, maximize, snap left, show desktop, task manager | windows |
+| volume up 5, louder, mute, play, pause, next song | sound and media |
+| what time is it, battery, disk space, what's my ip, dark mode, take a screenshot, lock the pc | quick system tasks |
+
+"please", "can you" and "Sill," are ignored. Anything longer or less clear ("open Paint and draw a cat", "type a reply to Anna", "scroll to the comments") goes to the model as usual. `SILL_INSTANT=0` turns this off.
 
 ## Run it
 
@@ -229,10 +264,12 @@ Set these as environment variables, or edit `config.py`:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `SILL_BACKEND` | `ollama` | `server` = use a llama.cpp server (e.g. Qwen4 on Vultr) instead of Ollama |
+| `SILL_BACKEND` | `ollama` | `openai`, `anthropic` (or `claude`), `gemini` or `openrouter` = a cloud model with your API key; `server` = a llama.cpp server (e.g. Qwen4 on Vultr); `ollama` = Ollama on this PC |
+| `SILL_CLOUD_MODEL` | *(a good default)* | The cloud model to use, e.g. `claude-haiku-5-5`, or `anthropic/claude-haiku-5.5` on OpenRouter |
+| `SILL_INSTANT` | `1` | `0` = send everything to the model, even "scroll down" |
 | `SILL_SERVER_URL` | `http://127.0.0.1:8080` | Where that server is (the SSH tunnel's end on this PC) |
 | `SILL_MODEL` | `gemma4:latest` | Ollama vision model to use |
-| `SILL_IMAGE_WIDTH` | `1024` (`1600` with the cloud server) | Screenshot width sent to the model |
+| `SILL_IMAGE_WIDTH` | `1024` (`1600` with a cloud model or server) | Screenshot width sent to the model |
 | `SILL_MAX_STEPS` | `25` | Most actions per task |
 | `SILL_TIMEOUT` | `300` | Seconds to wait for one model reply |
 | `SILL_HOTKEY` | `<ctrl>+<alt>+<space>` | Show/hide shortcut |
@@ -244,7 +281,7 @@ Set these as environment variables, or edit `config.py`:
 | `SILL_ASK` | `deletes` | When it asks first: `deletes` (deleting and Windows-damaging actions), `careful` (also sending, buying, closing, moving, power, installs), `all` (every action) |
 | `SILL_DEBUG` | `0` | `1` = print Ollama timings and raw replies |
 | `SILL_ELEMENTS` | `1` | `0` = don't send the Windows element list (x/y guessing only) |
-| `SILL_MAX_ELEMENTS` | `45` (`100` with the cloud server) | Most elements listed from the front window |
+| `SILL_MAX_ELEMENTS` | `45` (`100` with a cloud model or server) | Most elements listed from the front window |
 | `SILL_THINK` | `1` with the cloud server, `0` with Ollama | `1` = the model reasons before each step (fewer mistakes and loops, a little slower) |
 
 ## Running the model on a cloud GPU (Vultr)
@@ -277,7 +314,7 @@ Every step is written to `sill.log` in this folder: what the model chose, its re
 
 ## Known limits
 
-- **Speed.** On a PC with no supported graphics card, each step takes about **1 minute** with `gemma4` (about 3 minutes with `qwen3-vl:4b-instruct`). Almost all of that is the model reading the screenshot and element list. Fewer elements (`SILL_MAX_ELEMENTS`) means a shorter prompt and a faster step. A computer with an NVIDIA GPU, or Ollama's Vulkan support for AMD graphics, can make this many times faster.
+- **Speed.** Instant commands take milliseconds; a cloud model takes a few seconds a step. On a PC with no supported graphics card, each step takes about **1 minute** with `gemma4` (about 3 minutes with `qwen3-vl:4b-instruct`). Almost all of that is the model reading the screenshot and element list. Fewer elements (`SILL_MAX_ELEMENTS`) means a shorter prompt and a faster step. A computer with an NVIDIA GPU, or Ollama's Vulkan support for AMD graphics, can make this many times faster.
 - **Accuracy.** Small local models often pick the wrong action, for example typing before they click into a field. In a test on this PC, `gemma4` read a screenshot in about 35 s and answered correctly; `qwen3-vl:4b-instruct` took 99 s and `qwen3.5:2b` 64 s, and both answered wrongly. Guessing x/y positions, `gemma4` missed the Start button, clock and search box; picking from the element list, it hit all three.
 - Some apps (often games and some Electron apps) report few or no elements to Windows. There, Sill falls back to x/y guessing, which is much less accurate.
 - Only the main screen is used.
@@ -288,6 +325,8 @@ Every step is written to `sill.log` in this folder: what the model chose, its re
 - `app.py`: the floating bar, hotkeys, confirmations and the click marker
 - `elements.py`: the numbered list of on-screen elements (run it alone to see the list)
 - `agent.py`: screenshot, model call and action loop (can also run from the command line)
+- `instant.py`: instant commands, done with no model call
+- `cloud_models.py`: OpenAI, Claude, Gemini and OpenRouter as the model
 - `voice.py`: microphone recording and local speech-to-text
 - `cloud/setup_server.sh`, `cloud/connect.ps1`: set up Qwen4 on a Vultr GPU and tunnel to it
 - `config.py`: settings
@@ -300,7 +339,7 @@ Every step is written to `sill.log` in this folder: what the model chose, its re
 - `pagescript.py`: page script safety rules and saved recipes
 - `frontier.py`: Gemini, for when the small model is stuck
 - `browser.py`, `extension/`: the browser extension and the local server it talks to (port 8766)
-- `test_agent.py`, `test_commands.py`, `test_browser.py`, `test_frontier.py`: quick checks that need no model
+- `test_agent.py`, `test_commands.py`, `test_browser.py`, `test_frontier.py`, `test_takeover.py`, `test_instant.py`, `test_cloud.py`: quick checks that need no model and call no paid API
 
 ## License
 

@@ -29,7 +29,8 @@ import config
 import frontier
 import takeover
 import voice
-from agent import Agent, Hooks, StopRequested, check_ollama
+from agent import Agent, Hooks, StopRequested, check_ollama, model_label
+import instant
 
 BG, FG, DIM, ACCENT = "#1e1f24", "#f2f2f2", "#9a9ca5", "#ff4d4d"
 PLACEHOLDER = "What should I do? (e.g. open Notepad and type hello)"
@@ -131,7 +132,7 @@ class App:
 
         problem = check_ollama()
         where = (f"Qwen4 on your cloud server ({config.SERVER_URL})" if config.BACKEND == "server"
-                 else f"{config.MODEL} on this PC")
+                 else model_label())
         self.set_status(problem or f"Ready. Using {where} ({takeover.status() if takeover.available() else frontier.status()}). "
                                    "Ctrl+Alt+Space shows/hides me; Esc twice stops a task."
                                    + (" Ctrl+Alt+V or 🎤 to talk." if config.VOICE else ""))
@@ -376,7 +377,7 @@ class App:
         self._recall_at = None
         if not self.again.winfo_ismapped():
             self.again.pack(side="right", padx=(0, 10))
-        problem = check_ollama()
+        problem = None if config.INSTANT and instant.is_instant(task) else check_ollama()  # instant: no model needed
         if problem:
             self.set_status(problem)
             return
@@ -395,7 +396,7 @@ class App:
         except requests.Timeout:
             result = "Stopped: the model took too long to answer. Try a shorter task or a smaller screenshot."
         except requests.RequestException as e:
-            result = f"Stopped: couldn't reach Ollama ({e})."
+            result = f"Stopped: couldn't reach the model ({type(e).__name__})."
         except Exception as e:  # keep the bar alive whatever happens
             result = f"Stopped: {type(e).__name__}: {e}"
         self.call(self._finish, result, wait=False)
