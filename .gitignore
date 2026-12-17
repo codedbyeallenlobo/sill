@@ -15,6 +15,7 @@ recipes.json
 ideas.md
 settings.json
 routines.json
+ollama_models.json
 *.tmp
 
 # Personal reports

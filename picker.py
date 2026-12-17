@@ -10,8 +10,14 @@ The choice is kept in settings.json in this folder. An API key typed here is sav
 """
 from __future__ import annotations
 
+import json
+import os
 import threading
 import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import requests
 
 import cloud_models
 import config
@@ -31,11 +37,75 @@ MODES = (
 )
 
 
+# What each installed Ollama model can do, kept between runs: asking Ollama takes about 2 s a model.
+CAPS_FILE = Path(__file__).resolve().with_name("ollama_models.json")
+
+
+def ollama_installed() -> list[dict] | None:
+    """Every model in Ollama ([{"name", "digest"}]), or None when Ollama isn't running."""
+    try:
+        r = requests.get(f"{config.OLLAMA_URL}/api/tags", timeout=3)
+        r.raise_for_status()
+    except requests.RequestException:
+        return None
+    return sorted(({"name": m["name"], "digest": m.get("digest", "")} for m in r.json().get("models", [])),
+                  key=lambda m: m["name"].lower())
+
+
+def _load_caps() -> dict:
+    try:
+        data = json.loads(CAPS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def ollama_capabilities(models: list[dict]) -> dict[str, list[str]]:
+    """{name: ["completion", "vision", ...]} for these models: remembered ones at once, the rest asked from
+    Ollama several at a time. A model that was re-downloaded (new digest) is asked again."""
+    cache = _load_caps()
+    known = {m["name"]: cache[m["digest"]] for m in models if m["digest"] and m["digest"] in cache}
+    missing = [m for m in models if m["name"] not in known]
+
+    def ask(m):
+        try:
+            r = requests.post(f"{config.OLLAMA_URL}/api/show", json={"model": m["name"]}, timeout=60)
+            return m, r.json().get("capabilities", []) if r.ok else None
+        except (requests.RequestException, ValueError):
+            return m, None
+    if missing:
+        with ThreadPoolExecutor(6) as pool:
+            for m, caps in pool.map(ask, missing):
+                if caps is not None:
+                    known[m["name"]] = caps
+                    if m["digest"]:
+                        cache[m["digest"]] = caps
+        try:
+            tmp = CAPS_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cache, indent=1), encoding="utf-8")
+            os.replace(tmp, CAPS_FILE)
+        except OSError:
+            pass
+    return known
+
+
+def model_note(caps: list[str] | None, checked: bool = False) -> str:
+    if caps is None:
+        return "couldn't check: may not work" if checked else "checking..."
+    if "vision" in caps:
+        return "sees the screen ✓"
+    if "completion" not in caps:
+        return "not a chat model"
+    return "text only: can't see the screen"
+
+
 def current_mode() -> str:
     return "cloud" if config.BACKEND in cloud_models.PROVIDERS else config.BACKEND
 
 
 class Picker:
+    background = True  # look for Ollama models on another thread (tests turn this off)
+
     def __init__(self, app):
         self.app = app
         w = self.win = tk.Toplevel(app.root)
@@ -77,8 +147,7 @@ class Picker:
                 self._field(row, "Server address", self.server_url, font)
                 row += 1
             else:
-                self._field(row, "Ollama model", self.ollama_model, font)
-                row += 1
+                row = self._ollama_fields(row, font, small)
 
         self.note = tk.Label(w, text="", fg=ACCENT, bg=BG, font=small, wraplength=wrap, justify="left")
         self.note.grid(row=row, column=0, columnspan=3, sticky="w", padx=16, pady=(10, 0))
@@ -118,6 +187,68 @@ class Picker:
         self.model_hint.grid(row=row + 2, column=2, sticky="w", padx=(8, 16))
         return row + 3
 
+    def _ollama_fields(self, row, font, small):
+        tk.Label(self.win, text="Ollama model", fg=DIM, bg=BG, font=font).grid(row=row, column=0, sticky="w",
+                                                                              padx=(40, 8), pady=2)
+        self.caps: dict[str, list[str]] = {}
+        self.models: list[dict] = []
+        self.model_menu = tk.Menubutton(self.win, textvariable=self.ollama_model, fg=FG, bg=FIELD,
+                                        activebackground=FIELD, activeforeground=FG, relief="flat", font=font,
+                                        anchor="w", width=34, indicatoron=True)
+        self.menu = tk.Menu(self.model_menu, tearoff=False, fg=FG, bg=FIELD, font=font,
+                            activebackground=ACCENT, activeforeground=FG)
+        self.model_menu["menu"] = self.menu
+        self.model_menu.grid(row=row, column=1, sticky="w", pady=2)
+        self.model_state = tk.Label(self.win, text="looking for your models...", fg=DIM, bg=BG, font=small)
+        self.model_state.grid(row=row, column=2, sticky="w", padx=(8, 16))
+        self.ollama_model.trace_add("write", lambda *a: self._show_model_state())
+        if self.background:
+            threading.Thread(target=self._find_models, daemon=True).start()
+        else:  # tests: no thread
+            self._find_models()
+        return row + 1
+
+    def _find_models(self):
+        """In the background: every installed model at once, then what each can do."""
+        models = ollama_installed()
+        self.app.call(self._fill_models, models, None, wait=False)
+        if models:
+            self.app.call(self._fill_models, models, ollama_capabilities(models), wait=False)
+
+    def _fill_models(self, models, caps):
+        try:
+            if not self.win.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        menu = self.menu
+        menu.delete(0, "end")
+        if models is None:
+            self.model_state.configure(text="Ollama isn't running: start it to see your models")
+            return
+        if not models:
+            self.model_state.configure(text="no models yet: run ollama pull gemma4")
+            return
+        self.models, self.caps = models, caps or {}
+        seeing = lambda m: 0 if "vision" in self.caps.get(m["name"], []) else 1 if m["name"] in self.caps else 2
+        for m in sorted(models, key=lambda m: (seeing(m) if caps else 0, m["name"].lower())):
+            note = model_note(self.caps.get(m["name"]), checked=True) if caps else ""
+            menu.add_command(label=f'{m["name"]}   {note}'.rstrip(),
+                             command=lambda n=m["name"]: self.ollama_model.set(n))
+        self._show_model_state()
+
+    def _show_model_state(self):
+        name = self.ollama_model.get()
+        if not self.models:
+            return
+        if name not in {m["name"] for m in self.models}:
+            text = "not installed"
+        elif not self.caps:
+            text = f"{len(self.models)} models: checking which can see the screen..."
+        else:
+            text = model_note(self.caps.get(name), checked=True)
+        self.model_state.configure(text=text)
+
     def _refresh(self):
         p = PROVIDER_NAMES[self.provider.get()]
         self.key_state.configure(text="saved ✓" if cloud_models.key(p) else f"get one: {cloud_models.KEY_PAGES[p]}")
@@ -140,6 +271,12 @@ class Picker:
             elif not cloud_models.key(c["backend"]):
                 self.note.configure(text="Paste an API key first (or pick another option).")
                 return
+        if c["backend"] == "ollama" and self.caps.get(c["ollama_model"]) is not None \
+                and "vision" not in self.caps[c["ollama_model"]]:
+            model = c["ollama_model"]
+            self.note.configure(text=f"{model} can't see images, and Sill sends a screenshot every step. "
+                                     "Pick one marked \"sees the screen\".")
+            return
         if c["backend"] == "claude-code" and takeover.claude_exe() is None:
             self.note.configure(text=takeover.check_installed())
             return

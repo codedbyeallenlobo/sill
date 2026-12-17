@@ -220,6 +220,8 @@ Click **⚙** in the bar and pick one. It switches at once (no restart) and is r
 | **My GPU server**: llama.cpp, e.g. Qwen4 | a GPU server ([setup below](#running-the-model-on-a-cloud-gpu-vultr)) and its SSH tunnel | your own open model, nothing sent to an AI company |
 | **A local model on this PC**: Ollama | [Ollama](https://ollama.com) and `ollama pull gemma4` | privacy: nothing leaves the PC (slow without a graphics card) |
 
+For a local model, the ⚙ menu lists every model installed in Ollama, with the ones that can see the screen first. Sill sends a screenshot every step, so text-only models are marked and can't be picked. What each model can do is checked once and remembered in `ollama_models.json`.
+
 - **API keys:** a key typed in the ⚙ menu is saved for your Windows user (the same place `setx` uses). It is never shown again, written to the log, or put in `settings.json`.
 - **Cloud models:** every step's screenshot, the on-screen element list and the task go to that provider, and it charges your key per step. Leave the model empty for a good default (Claude Sonnet 5.5, the newest full GPT model your key can use, the newest Gemini Flash, or Claude Sonnet 5.5 through OpenRouter), or type one, for example `claude-haiku-5-5` (faster and cheaper).
 - **Claude Code** does each whole task through Sill's own actions and safety rules (the same way it takes over when another model is stuck). It uses your Claude plan's usage, not an API key.

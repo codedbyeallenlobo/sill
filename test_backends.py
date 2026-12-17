@@ -91,6 +91,17 @@ assert "1. clicked Brushes" in stuck and "Earlier tasks" not in stuck
 import tkinter as tk
 import picker
 
+# no real Ollama and no background thread: a fake list of installed models
+picker.Picker.background = False
+FAKE_MODELS = [{"name": "gemma4:latest", "digest": "d1"}, {"name": "qwen3:4b", "digest": "d2"},
+               {"name": "qwen3-vl:4b-instruct", "digest": "d3"}, {"name": "nomic-embed-text:latest", "digest": "d4"},
+               {"name": "broken:1b", "digest": "d5"}]
+FAKE_CAPS = {"gemma4:latest": ["completion", "vision"], "qwen3:4b": ["completion", "thinking"],
+             "qwen3-vl:4b-instruct": ["completion", "vision"], "nomic-embed-text:latest": ["embedding"]}
+real_installed, real_caps = picker.ollama_installed, picker.ollama_capabilities
+picker.ollama_installed = lambda: FAKE_MODELS
+picker.ollama_capabilities = lambda models: FAKE_CAPS
+
 saved_keys, statuses = [], []
 real_save_key, real_save_choice = cloud_models.save_key, config.save_choice
 cloud_models.save_key = lambda provider, value: saved_keys.append((provider, value))  # never touch the registry
@@ -113,6 +124,39 @@ agent.set_backend("ollama")
 p = picker.Picker(app)
 p.win.withdraw()
 assert p.mode.get() == "ollama"
+
+# the Ollama model dropdown: every installed model, the ones that can see first, each marked
+labels = [p.menu.entrycget(i, "label") for i in range(p.menu.index("end") + 1)]
+assert labels == ["gemma4:latest   sees the screen ✓", "qwen3-vl:4b-instruct   sees the screen ✓",
+                  "nomic-embed-text:latest   not a chat model", "qwen3:4b   text only: can't see the screen",
+                  "broken:1b   couldn't check: may not work"], labels
+p.menu.invoke(1)  # pick qwen3-vl from the dropdown
+assert p.ollama_model.get() == "qwen3-vl:4b-instruct" and p.model_state.cget("text") == "sees the screen ✓"
+p.menu.invoke(3)
+assert p.model_state.cget("text") == "text only: can't see the screen"
+p.save()  # a model that can't see the screenshots is refused, with the reason
+assert "qwen3:4b can't see images" in p.note.cget("text") and not choices
+p.ollama_model.set("not-pulled:7b")
+assert p.model_state.cget("text") == "not installed"
+p.menu.invoke(1)
+p.save()
+assert config.MODEL == "qwen3-vl:4b-instruct" and choices[-1]["ollama_model"] == "qwen3-vl:4b-instruct"
+choices.clear()
+agent.set_backend("ollama", ollama_model="gemma4:latest")
+p = picker.Picker(app)
+p.win.withdraw()
+
+# Ollama not running, or nothing pulled yet: said plainly
+picker.ollama_installed = lambda: None
+q = picker.Picker(app)
+q.win.withdraw()
+assert q.model_state.cget("text") == "Ollama isn't running: start it to see your models" and q.menu.index("end") is None
+picker.ollama_installed = lambda: []
+q = picker.Picker(app)
+q.win.withdraw()
+assert q.model_state.cget("text").startswith("no models yet")
+q.win.destroy()
+picker.ollama_installed = lambda: FAKE_MODELS
 
 # cloud with no key: refused with a note, nothing changes
 cloud_models.key = lambda provider=None: ""
@@ -144,6 +188,28 @@ p.save()
 assert "isn't installed" in p.note.cget("text") and config.BACKEND == "ollama"
 p.win.destroy()
 app.root.destroy()
+
+# what each model can do is remembered by digest: asked once, then read from the file
+asked = []
+picker.CAPS_FILE = Path(tempfile.mkdtemp()) / "ollama_models.json"
+
+
+class Resp:
+    ok = True
+    def __init__(self, caps): self.caps = caps
+    def json(self): return {"capabilities": self.caps}
+
+
+real_post = picker.requests.post
+picker.requests.post = lambda url, json=None, timeout=None: asked.append(json["model"]) or Resp(FAKE_CAPS.get(json["model"], []))
+two = FAKE_MODELS[:2]
+assert real_caps(two) == {"gemma4:latest": ["completion", "vision"], "qwen3:4b": ["completion", "thinking"]}
+assert sorted(asked) == ["gemma4:latest", "qwen3:4b"]
+assert real_caps(two) == {"gemma4:latest": ["completion", "vision"], "qwen3:4b": ["completion", "thinking"]}
+assert len(asked) == 2  # remembered: not asked again
+assert real_caps([{"name": "gemma4:latest", "digest": "new-download"}]) and len(asked) == 3  # re-downloaded: asked again
+picker.requests.post = real_post
+picker.ollama_installed, picker.ollama_capabilities = real_installed, real_caps
 
 # ---- put everything back ----------------------------------------------------------------------------
 cloud_models.save_key, config.save_choice, takeover.claude_exe = real_save_key, real_save_choice, real_exe
