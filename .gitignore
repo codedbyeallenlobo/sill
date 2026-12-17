@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# What Sill records while it runs on this PC: tasks, screenshots, page details
+sill.log
+sill.log.*
+@AutomationLog.txt
+takeover/
+
+# What Sill learned on this PC (lessons, site recipes, feature ideas)
+lessons.json
+recipes.json
+ideas.md
+*.tmp
+
+# Personal reports
+TEST_REPORT.md
+*.pdf
+
+# Never commit keys or settings with secrets
+.env
+*.pem
+*.key

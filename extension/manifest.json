@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Sill",
+  "version": "1.1.0",
+  "description": "Lets Sill on your own computer see the links, buttons and boxes of the tab you're on, click and type in them exactly, and run short checked scripts in that tab.",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "alarms",
+    "debugger"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Sill"
+  }
+}
